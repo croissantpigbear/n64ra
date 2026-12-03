@@ -1,0 +1,33 @@
+N64RA Bridge for Windows
+========================
+
+RetroAchievements on a real Nintendo 64, through a SummerCart64.
+Nothing to install: Python is included. Windows 10 or 11, 64-bit.
+
+1. Unzip, and keep the "N64RA Bridge" folder together (the .exe needs the
+   files beside it). Put it anywhere, for example in Documents.
+
+2. Open "N64RA Bridge.exe". The program is not signed, so the first time
+   Windows may say "Windows protected your PC": press "More info", then
+   "Run anyway".
+
+3. Plug the SC64's USB port into the PC and press Start. Windows sets up
+   the SC64's USB driver by itself (it is an FTDI chip); if the SC64 is
+   not found, install FTDI's "VCP" driver from ftdichip.com.
+
+4. When Windows Firewall asks about N64RA Bridge, allow it on Private
+   networks: it reaches xeRAbora over the network, even on the same PC.
+
+5. xeRAbora (the RetroAchievements client) starts with the bridge. The
+   program finds one you already have (Downloads or Desktop), or press
+   Download. Sign in on its page once.
+
+6. On the N64: put the SC64 menu from the n64ra release on the SD card as
+   sc64menu.n64, pick a game, press R for its options, set
+   "RetroAchievements (USB)" to Enabled, and start it (an Expansion Pak
+   is needed).
+
+The window shows the game, its RetroAchievements hash, whether its
+achievements are tracked, the frames sent, the USB link and the unlocks.
+The first time a game starts, the bridge reads it back from the SC64 to
+identify it (about 1 1/2 minutes for a 64 MB game).

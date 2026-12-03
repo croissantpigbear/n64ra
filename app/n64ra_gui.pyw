@@ -33,7 +33,10 @@ from tkinter import filedialog, messagebox, ttk
 APP_TITLE = "N64RA Bridge"
 IS_WINDOWS = sys.platform == "win32"
 IS_MAC = sys.platform == "darwin"
-HERE = os.path.dirname(os.path.abspath(__file__))
+FROZEN = getattr(sys, "frozen", False)  # one .exe (PyInstaller): the bridge runs as "N64RA Bridge.exe --bridge"
+HERE = getattr(sys, "_MEIPASS", None) or os.path.dirname(os.path.abspath(__file__))
+# No console window for the bridge and xeRAbora on Windows
+NO_WINDOW = {"creationflags": 0x08000000} if IS_WINDOWS else {}
 LOG_LINES_MAX = 3000
 
 MUTED = "#888888"
@@ -370,7 +373,7 @@ class App:
 
     def start(self):
         self._store()
-        if not find_bridge():
+        if not FROZEN and not find_bridge():
             messagebox.showerror(APP_TITLE, "n64ra_bridge.py is missing next to this program.")
             return
         self.want_running = True
@@ -381,7 +384,10 @@ class App:
         self._launch()
 
     def _launch(self):
-        args = [sys.executable or "python3", "-u", find_bridge(), "--gui"]
+        if FROZEN:
+            args = [sys.executable, "--bridge", "--gui"]
+        else:
+            args = [sys.executable or "python3", "-u", find_bridge(), "--gui"]
         if self.s["sc64"]:
             args += ["--sc64", self.s["sc64"]]
         if self.s["pc"]:
@@ -390,7 +396,7 @@ class App:
         env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
         try:
             self.proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                         stdin=subprocess.DEVNULL, env=env, cwd=HERE)
+                                         stdin=subprocess.DEVNULL, env=env, cwd=HERE, **NO_WINDOW)
         except Exception as e:
             self.proc = None
             self.write_log(f"Could not start the bridge: {e}", "err")
@@ -649,7 +655,7 @@ class App:
         try:
             # --server: it keeps running when its page is closed; this window
             # decides when it stops.
-            self.xproc = subprocess.Popen([exe, "--server"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            self.xproc = subprocess.Popen([exe, "--server"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **NO_WINDOW,
                                           stdin=subprocess.DEVNULL, cwd=os.path.dirname(exe))
         except Exception as e:
             self.xproc = None
@@ -752,8 +758,40 @@ class App:
         self.xera_dot.itemconfigure(self.xera_dot_id, fill=color)
 
 
+def run_bridge(argv):
+    """The bridge inside the .exe: "N64RA Bridge.exe --bridge [bridge options]"."""
+    for name in ("stdout", "stderr"):  # a windowed .exe may start without them
+        f = getattr(sys, name)
+        if f is None:
+            try:
+                f = open(1 if name == "stdout" else 2, "w", buffering=1, encoding="utf-8", closefd=False)
+            except OSError:
+                f = open(os.devnull, "w")
+            setattr(sys, name, f)
+    if not FROZEN and find_bridge():
+        sys.path.insert(0, os.path.dirname(find_bridge()))
+    import n64ra_bridge
+    sys.argv = ["n64ra_bridge"] + argv
+    n64ra_bridge.main()
+
+
 def main():
+    if sys.argv[1:2] == ["--bridge"]:
+        try:
+            run_bridge(sys.argv[2:])
+        except SystemExit as e:
+            if e.code not in (None, 0) and not isinstance(e.code, int):
+                print(e.code, flush=True)
+                sys.exit(1)
+            raise
+        return
     root = tk.Tk()
+    if IS_WINDOWS:
+        try:  # its own taskbar button and icon, not Python's
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("n64ra.bridge")
+        except Exception:
+            pass
     icon = os.path.join(HERE, "icon.png")
     if os.path.isfile(icon):
         try:

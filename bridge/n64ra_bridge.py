@@ -535,8 +535,12 @@ class Bridge:
         self.link.connect()
         log(f"UDP {self.my_ip}:{self.args.port}, xeRAbora {self.pc[0] if self.pc else 'by broadcast'}")
         self.to_pc(f"RAP1 {self.my_ip} {self.args.port}".encode())
+        # On Windows select() takes sockets only: there the serial port is
+        # polled instead, between short waits on the UDP socket.
+        poll_link = os.name == "nt" and isinstance(self.link, SC64)
+        waits = [self.udp] if poll_link else [self.udp, self.link]
         while True:
-            r, _, _ = select.select([self.udp, self.link], [], [], 0.2)
+            r, _, _ = select.select(waits, [], [], 0.002 if poll_link else 0.2)
             if self.link in r:
                 for kind, body in self.link.recv():
                     self.on_n64(kind, body)

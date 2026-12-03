@@ -1,5 +1,6 @@
-# Push a tag like v1.0 and GitHub builds the Mac app and publishes a
-# release with it and the two SC64 menus attached.
+# Push a tag like v1.1 (or run this workflow by hand with one) and GitHub
+# builds the Mac app and the Windows program, checks the Windows one, and
+# publishes a release with them and the two SC64 menus attached.
 name: Release
 
 on:
@@ -14,19 +15,60 @@ on:
 permissions:
   contents: write
 
+env:
+  TAG: ${{ github.event.inputs.tag || github.ref_name }}
+
 jobs:
-  release:
+  mac:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-
       - name: Build N64RA Bridge.app
         run: bash app/build_mac.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac
+          path: app/dist/N64RA-Bridge-mac.zip
 
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build N64RA Bridge.exe
+        env:
+          N64RA_VERSION: ${{ env.TAG }}
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pyinstaller pyserial pillow
+          python app/build_windows.py
+      - name: Check it runs
+        run: python app/windows/smoke_test.py "app/build/dist/N64RA Bridge/N64RA Bridge.exe" windows-screenshot.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: app/dist/N64RA-Bridge-windows.zip
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-screenshot
+          path: windows-screenshot.png
+          if-no-files-found: ignore
+
+  release:
+    needs: [mac, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: built
+          merge-multiple: true
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
           cp menu/sc64menu.n64 sc64menu-trophynight.n64
           cp menu/sc64menu-goldrush.n64 sc64menu-goldrush.n64
@@ -35,6 +77,7 @@ jobs:
 
           **Downloads**
 
+          - **N64RA-Bridge-windows.zip** – the bridge as a Windows program (Windows 10/11, 64-bit, Python included). Unzip, keep the folder together and open `N64RA Bridge.exe`. It is not signed: the first time, press "More info" then "Run anyway", and allow it through Windows Firewall on Private networks.
           - **N64RA-Bridge-mac.zip** – the bridge as a Mac app (Intel and Apple silicon, Python included). Unzip, drag to Applications, press Start. The first time, macOS refuses it once: System Settings › Privacy & Security › Open Anyway.
           - **sc64menu-trophynight.n64** / **sc64menu-goldrush.n64** – the SC64 menu with the RetroAchievements option, in either theme. Rename the one you want to `sc64menu.n64` and put it on the root of the SD card.
 
@@ -42,7 +85,8 @@ jobs:
 
           On other computers, run `bridge/n64ra_bridge.py` with Python 3 and pyserial. See the README.
           NOTES
-          sed -i '' 's/^          //' notes.md
+          sed -i 's/^          //' notes.md
           gh release view "$TAG" >/dev/null 2>&1 && gh release delete "$TAG" --yes
           gh release create "$TAG" --title "n64ra $TAG" --notes-file notes.md \
-            app/dist/N64RA-Bridge-mac.zip sc64menu-trophynight.n64 sc64menu-goldrush.n64
+            built/N64RA-Bridge-windows.zip built/N64RA-Bridge-mac.zip \
+            sc64menu-trophynight.n64 sc64menu-goldrush.n64

@@ -17,7 +17,7 @@ USB cable from the SC64 to the machine running the bridge, and xeRAbora.
 
 ## Using it
 
-Downloads (the Mac app and the two menus) are on the
+Downloads (the Windows program, the Mac app and the two menus) are on the
 [Releases page](https://github.com/croissantpigbear/n64ra/releases/latest).
 
 1. Copy `menu/sc64menu.n64` to the root of the SC64's SD card (it
@@ -31,9 +31,10 @@ Downloads (the Mac app and the two menus) are on the
    **RetroAchievements (USB)** to Enabled. The info screen shows
    "Achievements: On". It is remembered per game. Cheats are off while
    it is on.
-3. Plug the SC64's USB port into the computer and run the bridge. On a
-   Mac, use the **N64RA Bridge** app (`N64RA-Bridge-mac.zip` from
-   Releases; source in `app/`): press Start and it finds the SC64, starts
+3. Plug the SC64's USB port into the computer and run the bridge. On
+   Windows or a Mac, use the **N64RA Bridge** program
+   (`N64RA-Bridge-windows.zip` or `N64RA-Bridge-mac.zip` from Releases;
+   source in `app/`): press Start and it finds the SC64, starts
    xeRAbora and shows the game, the frames and the unlocks. Or from a
    terminal (any PC or a Pi):
 
@@ -190,7 +191,7 @@ the bridge and a mock xeRAbora:
 |---|---|
 | `agent/` | the agent: `entry.S` (patcher, exception engine), `agent.c`, `n64ra.h` |
 | `docs/` | screenshots of the themes |
-| `app/` | N64RA Bridge, the Mac app: `n64ra_gui.pyw` (the window), `build_mac.sh`, `macos/` (launcher, Info.plist, icon) |
+| `app/` | N64RA Bridge, the Windows and Mac program: `n64ra_gui.pyw` (the window), `build_windows.py` and `windows/`, `build_mac.sh` and `macos/` (launcher, Info.plist, icon) |
 | `bridge/` | `n64ra_bridge.py`: SC64 (USB serial) or gopher64 (TCP) to xeRAbora |
 | `menu/` | `n64flashcartmenu-n64ra.patch` for N64FlashcartMenu `cdb9eec`, the built menus (`sc64menu.n64` Trophy Night, `sc64menu-goldrush.n64`), `theme/` |
 | `test/` | emulator test: test game, launcher ROM, `run_test.py`, gopher64 patch |
