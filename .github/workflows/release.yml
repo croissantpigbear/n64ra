@@ -20,7 +20,9 @@ env:
 
 jobs:
   mac:
-    runs-on: macos-latest
+    # Intel: the Apple silicon runners were too busy to start this job. The
+    # app is built for both either way.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - name: Build N64RA Bridge.app
