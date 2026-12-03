@@ -402,12 +402,14 @@ class App:
             self.write_log(f"Could not start the bridge: {e}", "err")
             self.retry_at = time.monotonic() + 5
             return
-        self.phase = "Looking for the SC64..."
+        if not self.phase.startswith("Waiting for the SC64"):
+            self.phase = "Looking for the SC64..."
         self._set_status(self.phase, WARN)
         threading.Thread(target=self._read, args=(self.proc,), daemon=True).start()
 
     def stop(self):
         self.want_running = False
+        self.phase = ""
         self.start_btn.configure(text="Start")
         self.port_box.configure(state="normal")
         if self.proc is not None:
@@ -439,8 +441,11 @@ class App:
             self.port_note.configure(text=f"SC64 found: {m.group(1)}")
             self.phase = "SC64 found - boot a game with RetroAchievements on"
         if "no SummerCart64 found" in text:
-            self.phase = "Waiting for the SC64 (plug its USB port into this Mac)"
+            if self.phase.startswith("Waiting for the SC64"):
+                return  # said once; it keeps looking
+            self.phase = "Waiting for the SC64 (plug its USB port into this %s)" % ("PC" if IS_WINDOWS else "Mac")
             self.port_note.configure(text="no SC64 plugged in yet")
+            text = "No SC64 found yet: plug its USB port in. Still looking..."
             tag = "err"
         m = re.match(r"reading the (\d+) KB ROM back", text)
         if m:
