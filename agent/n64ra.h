@@ -118,7 +118,7 @@ typedef struct {
     uint32_t usb_busy_run;  /* ... in a row, now */
     uint32_t cmd_fail;      /* SC64 commands that failed or timed out */
     uint32_t list_state;
-    uint32_t pending;       /* send_buf + 1, pend_buf + 1 (bytes 2, 3) */
+    uint32_t pending;       /* slot being sent + 1 (byte 2), snapshots waiting (byte 3) */
     uint32_t count;         /* COP0 count */
     uint32_t mem_limit;
     uint32_t spare;

@@ -65,6 +65,7 @@ typedef uint32_t u32;
 #define LIST_BYTES     (16 + 4 * MAX_ENTRIES + 8 + 12 * MAX_NODES)
 #define SNAP_BYTES     (4 * MAX_ENTRIES + 8 * MAX_NODES)
 #define PART_MAX       N64RA_USB_SAFE
+#define SNAP_SLOTS     4    /* snapshots held at once, as many as fit */
 
 extern n64ra_header_t n64ra_header;
 extern volatile u32 n64ra_relocated;
@@ -73,9 +74,12 @@ extern volatile u32 n64ra_relocated;
 static struct {
     int sc64;              /* 0 unknown, 1 present, -1 absent: stay quiet */
     u32 frame, last_count, seq, dropped;
-    int send_buf;          /* snapshot being sent, in parts (-1: none) */
+    int send_buf;          /* slot being sent, in parts (-1: none) */
     u32 send_off;
-    int pend_buf;          /* snapshot waiting to be sent (-1: none) */
+    int queue[SNAP_SLOTS]; /* slots waiting to be sent, oldest first */
+    int queued;
+    int slots;             /* slots this watch list's snapshots fit in: 2 to SNAP_SLOTS */
+    u32 stride;            /* bytes from one slot to the next */
     int list_state;        /* 0 none, 1 loaded, 2 refused */
     u32 list_got;          /* bytes of the list received so far */
     int ack_req;           /* acknowledge the last list piece */
@@ -90,12 +94,17 @@ static struct {
     u32 key_due;           /* seq from which the next whole snapshot is due */
     int key_req;           /* the bridge asked for one */
     u32 keys;              /* whole snapshots sent */
-} st = {.period = 781250, .send_buf = -1, .pend_buf = -1}; /* NTSC: 46.875 MHz / 60 */
+} st = {.period = 781250, .send_buf = -1, .slots = 2, .stride = SNAP_BYTES}; /* NTSC: 46.875 MHz / 60 */
 
 /* .bss is part of the blob (agent.ld), so all of this starts at zero */
 static u8 list_buf[LIST_BYTES] __attribute__((aligned(16)));
-static u8 snap_buf[2][SNAP_BYTES] __attribute__((aligned(16)));
-static n64ra_snap_t snap_meta[2];
+/* Room for two snapshots of the largest watch list. A list's snapshots
+   are usually far smaller, so the same room holds up to SNAP_SLOTS of
+   them: when USB falls behind for a moment, frames wait in line instead
+   of replacing each other. */
+static u8 snap_mem[2 * SNAP_BYTES] __attribute__((aligned(16)));
+static n64ra_snap_t snap_meta[SNAP_SLOTS];
+#define SLOT(b) (snap_mem + (u32)(b) * st.stride)
 static u8 pkt_buf[N64RA_PI_OUT_SIZE] __attribute__((aligned(16)));
 static u8 in_buf[N64RA_PI_IN_SIZE] __attribute__((aligned(16)));
 static n64ra_status_t status_buf __attribute__((aligned(16)));
@@ -228,7 +237,7 @@ static void write_status(void)
     s->usb_busy_run = st.usb_busy_run;
     s->cmd_fail = st.cmd_fail;
     s->list_state = (u32)st.list_state;
-    s->pending = ((u32)(st.send_buf + 1) << 8) | (u32)(st.pend_buf + 1);
+    s->pending = ((u32)(st.send_buf + 1) << 8) | (u32)st.queued;
     s->count = count_reg();
     s->mem_limit = st.mem_limit;
     s->spare = st.keys;
@@ -251,12 +260,14 @@ static u32 le32(const u8 *p) { return p[0] | (p[1] << 8) | (p[2] << 16) | ((u32)
 
 static int load_list(u32 len)
 {
-    u32 i, count, p;
+    u32 i, count, p, bytes;
     if (len < 16 || le32(list_buf) != 0x4C574152) return -1; /* "RAWL" */
     count = le32(list_buf + 8);
     if (count > MAX_ENTRIES || 16 + 4 * count > len) return -1;
     for (i = 0; i < count; i++) entries[i] = le32(list_buf + 16 + 4 * i);
     st.nodes = 0;
+    bytes = 0;
+    for (i = 0; i < count; i++) bytes += entries[i] >> 28;
     p = 16 + 4 * count;
     if (p + 8 <= len && le32(list_buf + p) == 0x324E4152) { /* "RAN2" */
         u32 n = le32(list_buf + p + 4);
@@ -268,6 +279,16 @@ static int load_list(u32 len)
         }
         st.nodes = n;
     }
+    bytes += 8 * st.nodes;
+    if (bytes > SNAP_BYTES) return -1;
+    /* Snapshots already taken were laid out for the old list. */
+    st.queued = 0;
+    st.send_buf = -1;
+    st.ref_seq = 0;
+    st.stride = (bytes + 15) & ~15u;
+    if (st.stride == 0) st.stride = 16;
+    st.slots = (int)(2 * SNAP_BYTES / st.stride);
+    if (st.slots > SNAP_SLOTS) st.slots = SNAP_SLOTS;
     st.count = count;
     return 0;
 }
@@ -284,13 +305,30 @@ static u32 ra_read(u32 a, u32 n)
     return v;
 }
 
-/* Into the buffer not being sent; a snapshot still waiting there is
-   replaced (and counted as dropped). */
+/* A slot neither being sent nor waiting. With every slot taken, the
+   oldest waiting snapshot gives up its slot (and is counted as dropped):
+   the newest frames are the ones worth keeping. */
+static int free_slot(void)
+{
+    int b, k, used;
+    for (b = 0; b < st.slots; b++) {
+        used = b == st.send_buf;
+        for (k = 0; k < st.queued && !used; k++) used = st.queue[k] == b;
+        if (!used) return b;
+    }
+    b = st.queue[0];
+    for (k = 1; k < st.queued; k++) st.queue[k - 1] = st.queue[k];
+    st.queued--;
+    st.dropped++;
+    return b;
+}
+
+/* Into a free slot, at the back of the line. */
 static void take_snapshot(u32 covers)
 {
-    int b = st.send_buf == 0 ? 1 : 0;
+    int b = free_slot();
     n64ra_snap_t *h = &snap_meta[b];
-    u8 *o = snap_buf[b];
+    u8 *o = SLOT(b);
     u32 i, k;
 
     for (i = 0; i < st.count; i++) {
@@ -320,15 +358,14 @@ static void take_snapshot(u32 covers)
         for (k = 0; k < 4; k++) *o++ = (u8)(addr >> (8 * k));
         for (k = 0; k < 4; k++) *o++ = (u8)(v >> (8 * k));
     }
-    if (st.pend_buf >= 0) st.dropped++;
     h->magic = 0x534E5031; /* "SNP1" */
     h->seq = ++st.seq;
     h->frame = st.frame;
     h->count = st.count;
     h->nodes = st.nodes;
-    h->bytes = (u32)(o - snap_buf[b]);
+    h->bytes = (u32)(o - SLOT(b));
     h->covers = covers;
-    st.pend_buf = b;
+    st.queue[st.queued++] = b;
 }
 
 /* Runs where cur differs from ref (gaps of up to 4 equal bytes are
@@ -371,7 +408,8 @@ static void set_reference(int b)
 {
     const n64ra_snap_t *m = &snap_meta[b];
     u32 i;
-    for (i = 0; i < m->bytes; i++) ref_buf[i] = snap_buf[b][i];
+    const u8 *v = SLOT(b);
+    for (i = 0; i < m->bytes; i++) ref_buf[i] = v[i];
     st.ref_seq = m->seq;
     st.ref_bytes = m->bytes;
 }
@@ -383,13 +421,14 @@ static void send_snapshot_part(void)
     const n64ra_snap_t *m;
     u32 n, i;
     if (st.send_buf < 0) {
-        if (st.pend_buf < 0) return;
-        st.send_buf = st.pend_buf;
-        st.pend_buf = -1;
+        if (st.queued == 0) return;
+        st.send_buf = st.queue[0];
+        for (i = 1; i < (u32)st.queued; i++) st.queue[i - 1] = st.queue[i];
+        st.queued--;
         st.send_off = 0;
         m = &snap_meta[st.send_buf];
         if (!st.key_req && st.ref_seq && st.ref_bytes == m->bytes && (int)(m->seq - st.key_due) < 0) {
-            n = make_delta(snap_buf[st.send_buf], m->bytes, pkt_buf + sizeof(*h), N64RA_USB_SAFE);
+            n = make_delta(SLOT(st.send_buf), m->bytes, pkt_buf + sizeof(*h), N64RA_USB_SAFE);
             if (n <= N64RA_USB_SAFE) {
                 copy_header(h, m);
                 h->magic = N64RA_DELTA_MAGIC;
@@ -414,7 +453,7 @@ static void send_snapshot_part(void)
     copy_header(h, m);
     h->offset = st.send_off;
     h->part = n;
-    for (i = 0; i < n; i++) pkt_buf[sizeof(*h) + i] = snap_buf[st.send_buf][st.send_off + i];
+    for (i = 0; i < n; i++) pkt_buf[sizeof(*h) + i] = SLOT(st.send_buf)[st.send_off + i];
     usb_send(N64RA_USB_SNAP, pkt_buf, sizeof(*h) + n);
     st.sent++;
     st.send_off += n;
@@ -553,15 +592,16 @@ static void service(void)
         send_hello();
         return;
     }
-    /* Packets are small, so a whole snapshot takes several: send them
-       back to back while the SC64 keeps up (each one waits for the last
-       to have gone), up to 16, and leave the rest for the next time. */
+    /* Packets are small, so a whole snapshot takes several, and frames
+       can be waiting in line: send them back to back while the SC64
+       keeps up (each one waits for the last to have gone), up to 16, and
+       leave the rest for the next time. */
     {
         int k;
         for (k = 0; k < 16; k++) {
             u32 spin;
             send_snapshot_part();
-            if (st.send_buf < 0) break; /* that was the frame's last packet */
+            if (st.send_buf < 0 && st.queued == 0) break; /* nothing left to send */
             for (spin = 0; spin < 400 && sc64_usb_sending(); spin++) {}
             if (spin == 400) break;
         }

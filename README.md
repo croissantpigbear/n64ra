@@ -117,8 +117,10 @@ Stadium 2) included. The agent DMAs each packet into the buffer's 6 KB
 out half and asks the SC64 to send it (USB_WRITE); a snapshot bigger
 than that goes in several packets. The watch list comes down into the
 2 KB in half (USB_READ) in pieces, each acknowledged by the agent before
-the bridge sends the next. Snapshots are double-buffered, so a new frame
-never waits for the last one's packets. The bridge reads the ROM back
+the bridge sends the next. Snapshots wait in line in up to four slots
+(as many as fit in 32 KB: four for any set of up to 8 KB a frame), so a
+new frame never waits for the last one's packets, and frames taken while
+USB is held up for a moment are sent late rather than lost. The bridge reads the ROM back
 over USB to hash it (MD5 of the big-endian ROM, as rcheevos does). For a 64 MB ROM
 the last 128 KB come from the SC64's flash, where the menu puts them
 (ROM shadow), and anything past 64 MB from ROM extended.
@@ -180,6 +182,8 @@ the bridge and a mock xeRAbora:
 - with a small set: one snapshot per frame, nearly all as changes only;
   with 2% of them dropped on purpose, the bridge asks for a whole one
   and carries on
+- with USB held busy for 3 or 6 frames in every 30
+  (`N64RA_USB_STALL=30,3`): still one snapshot per frame, none lost
 - the game's 32 KB DMAs meanwhile, none corrupted, each with its PI
   interrupt
 

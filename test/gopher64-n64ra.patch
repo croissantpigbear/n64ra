@@ -1,8 +1,29 @@
 diff --git a/src/device/cart/sc64.rs b/src/device/cart/sc64.rs
-index 3f97169..2a7e402 100644
+index 3f97169..4725712 100644
 --- a/src/device/cart/sc64.rs
 +++ b/src/device/cart/sc64.rs
-@@ -285,6 +285,17 @@ pub fn write_regs(device: &mut device::Device, address: u64, value: u32, mask: u
+@@ -218,7 +218,19 @@ pub fn write_regs(device: &mut device::Device, address: u64, value: u32, mask: u
+                         ui::storage::schedule_save(device, ui::storage::SaveTypes::Sdcard);
+                     }
+                     'U' => {
+-                        device.cart.sc64.regs[SC64_DATA0_REG] = 0;
++                        // test only: N64RA_USB_STALL=period,stall (frames) keeps USB busy
++                        static STALL: std::sync::OnceLock<Option<(u32, u32)>> = std::sync::OnceLock::new();
++                        let st = STALL.get_or_init(|| {
++                            let v = std::env::var("N64RA_USB_STALL").ok()?;
++                            let mut it = v.split(',').map(|x| x.parse::<u32>().ok());
++                            Some((it.next()??, it.next()??))
++                        });
++                        let mut busy = 0;
++                        if let Some((period, stall)) = *st {
++                            let f = device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG] as u32 / 781250;
++                            if f % period < stall { busy = 0x80000000u32; }
++                        }
++                        device.cart.sc64.regs[SC64_DATA0_REG] = busy;
+                     }
+                     'u' => {
+                         // used to notify the game that there is data to read.
+@@ -285,6 +297,17 @@ pub fn write_regs(device: &mut device::Device, address: u64, value: u32, mask: u
                                          );
                                      i += 1;
                                  }
@@ -20,7 +41,7 @@ index 3f97169..2a7e402 100644
                              } else {
                                  panic!("Unknown address {address:#x} for SC64 M command");
                              }
-@@ -326,6 +337,18 @@ pub fn write_regs(device: &mut device::Device, address: u64, value: u32, mask: u
+@@ -326,6 +349,18 @@ pub fn write_regs(device: &mut device::Device, address: u64, value: u32, mask: u
                                  );
                                  i += 1;
                              }
