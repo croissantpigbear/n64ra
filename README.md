@@ -9,11 +9,12 @@ N64 (agent) --SC64 USB--> bridge (PC or Pi) --UDP--> xeRAbora (rcheevos, your RA
 The menu on the SC64 (a patched N64FlashcartMenu) installs a small agent
 alongside the game. Every frame the agent reads the memory the game's
 achievements watch and sends it out of the SC64's USB port. The bridge
-forwards it to xeRAbora, which checks the achievements and unlocks them
+forwards it to [xeRAbora](https://github.com/hacan359/xerabora), which checks the achievements and unlocks them
 on your RetroAchievements account.
 
 Needs: an SC64, an Expansion Pak (the agent lives in its top 128 KB), a
-USB cable from the SC64 to the machine running the bridge, and xeRAbora.
+USB cable from the SC64 to the machine running the bridge, and
+[xeRAbora](https://github.com/hacan359/xerabora) (the app can download it).
 
 ## Using it
 
